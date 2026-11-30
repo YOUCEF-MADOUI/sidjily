@@ -918,9 +918,9 @@ class SidjilyApp:
         try:
             count = write_xlsx(destination, results, sheet_title=search.name)
         except OSError as exc:
-            messagebox.showerror("Export impossible", f"{exc}
-
-Le fichier est peut-être ouvert dans Excel.", parent=parent)
+            messagebox.showerror(
+                "Export impossible", f"{exc}\n\nLe fichier est peut-être ouvert dans Excel.", parent=parent
+            )
             return
         self._notify(f"Excel exporté ({count} lignes) : {destination}")
 
