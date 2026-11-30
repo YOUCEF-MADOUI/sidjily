@@ -4,6 +4,27 @@ Application de bureau en français pour organiser des recherches sur le portail 
 
 La session utilise Playwright/Chromium dans un profil SIDJILY séparé. **L'utilisateur saisit ses identifiants lui-même dans le navigateur visible.** SIDJILY ne lit pas les mots de passe, ne récupère pas le profil Chrome personnel et ne contourne ni authentification, ni CAPTCHA, ni protection anti-bot. Une recherche réelle n'est lancée qu'après récapitulatif et confirmation explicite. Les lignes de résultats sont ensuite collectées (pages suivantes comprises), les fiches entreprise peuvent être lues, et le tout s'exporte en CSV.
 
+## Démarrage rapide (ce PC)
+
+Double-cliquez sur **SIDJILY** (raccourci à la racine du dossier) ou sur `dist\SIDJILY\SIDJILY.exe`.
+L'exe utilise le Chromium installé par Playwright sur ce PC et les mêmes données que
+`python -m sidjily.main` (`%LOCALAPPDATA%\SIDJILY`). Pour le reconstruire après une mise à jour du code :
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build_exe.ps1
+```
+
+`SIDJILY.exe --verifier-chromium` vérifie que l'exe lance Chromium (résultat dans
+`%LOCALAPPDATA%\SIDJILY\logs\verification-chromium.txt`).
+
+**Utilisation.** « Se connecter » ouvre Chromium : connectez-vous vous-même à Sidjilcom. Ensuite Chromium
+travaille hors de l'écran (menu **Paramètres › Afficher Chromium pendant les recherches** pour le voir) et
+revient à l'écran si le portail redemande la connexion. Les listes du portail sont lues automatiquement.
+Saisissez Personne morale/physique, Activité et Commune/Wilaya sur la page principale (« Critères avancés… »
+pour les autres critères), puis « Lancer la recherche » : la barre de progression suit la recherche, les
+pages, puis la lecture de chaque fiche. « Exporter Excel » produit un classeur `.xlsx` (Téléphone et Email
+en couleur). Menus : Fichier (Nouvelle recherche, Exporter, Quitter), Édition (Renommer, Supprimer).
+
 ## Prérequis
 
 - Python 3.10 ou supérieur, avec Tkinter
@@ -67,7 +88,7 @@ Après confirmation, SIDJILY vérifie le mode, le portlet et formulaire parent, 
 
 **Fiches entreprise.** Par défaut (case « Lire automatiquement toutes les fiches après la recherche », cochée), SIDJILY ouvre à la suite de la collecte la fiche de chaque commerçant, par lots de 50, jusqu'au dernier : menu « Details », puis chaque onglet — Société (NIF, NIS, capital, adresses, téléphone, e-mail… préfixés par leur section), Activité Exercée, Associés Physiques et Modifications. Les tableaux des onglets donnent une colonne par en-tête (« Associes Physiques — Nom /Prénom », « Activité Exercée — Code Activité »…), les lignes étant jointes par « | » dans le même ordre d'une colonne à l'autre. Comptez environ 3 à 4 secondes par fiche. La lecture s'arrête si la session expire : reconnectez-vous puis utilisez « Lire les fiches manquantes » dans **Résultats et fiches**, qui permet aussi une lecture manuelle si la case est décochée.
 
-**Export.** **Exporter CSV** produit un fichier UTF-8 avec séparateur `;` (ouverture directe dans Excel en français) : colonnes du tableau, puis une colonne par champ de fiche lu, puis le lien de la fiche.
+**Export.** **Exporter Excel** produit un classeur `.xlsx` : Nom commercial, Raison sociale (ou Nom/Prénom), Commune/Wilaya, Téléphone, Email, Adresse, Forme et régime juridiques, Capital, Associés, Activités, NIF, NIS, puis tous les autres champs lus; en-tête figé et filtrable.
 
 Une seule recherche peut être en cours à la fois, et une recherche donnée n'est jamais relancée : chaque nouveau lancement crée une nouvelle recherche dans l'historique. Si l'étape d'une recherche est `result_unknown`, la soumission a pu avoir lieu; vérifiez dans Chromium avant d'en lancer une autre identique. Sélectionnez la recherche et utilisez **Diagnostiquer le résultat (lecture seule)** uniquement si la page Sidjilcom est encore affichée; ce diagnostic n'envoie pas de recherche et son rapport s'ajoute à la fiche. Un échec démontré avant le clic devient `failed_before_submission` et n'est pas relancé automatiquement; un résultat non observable après le clic devient `result_unknown` et ne doit jamais être soumis de nouveau.
 

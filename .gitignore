@@ -29,3 +29,7 @@ storage_state*.json
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Exécutable construit par packaging/build_exe.ps1
+dist/
+SIDJILY.lnk
