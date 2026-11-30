@@ -189,7 +189,7 @@ _ROW_DATA_DOM_SCRIPT = r"""() => {
         // Portail réel : menu « Details » dont l'entrée appelle get_detailpm('ID') / get_detailpp('ID').
         for (const element of tr.querySelectorAll('[onclick]')) {
             const match = String(element.getAttribute('onclick') || '').trim()
-                .match(/^(get_detailp[mp])\('([0-9A-Za-z]{4,40})'\);?$/);
+                .match(/^(get_detailp[mp]|get_details)\('([0-9A-Za-z]{4,40})'\);?$/);
             if (match) return 'sidjilcom-fiche:' + match[1] + ':' + match[2];
         }
         return '';
@@ -384,7 +384,7 @@ def clean_data_text(value: object, limit: int = 500) -> str:
     return " ".join(str(value or "").split())[:limit]
 
 
-DETAIL_ACTION_TOKEN = re.compile(r"^sidjilcom-fiche:(get_detailp[mp]):([0-9A-Za-z]{4,40})$")
+DETAIL_ACTION_TOKEN = re.compile(r"^sidjilcom-fiche:(get_detailp[mp]|get_details):([0-9A-Za-z]{4,40})$")
 
 
 def sanitize_detail_url(url: str, portal_url: str) -> str:
@@ -1697,6 +1697,10 @@ class PlaywrightSearchDriver:
         # La fiche réelle n'a pas de titre propre (le premier titre visible est « Navigation ») :
         # la raison sociale sert de titre.
         names = [value for label, value in kept if label.endswith("Raison Sociale / Nom commercial")]
+        if not names:
+            # Personne physique : « Nom Prénom » (onglet Informations Commerçant).
+            person = [value for label, value in kept if label.endswith(("— Nom", "— Prénom"))][:2]
+            names = [" ".join(person)] if person else []
         return {
             "url": token,
             "title": names[0] if names else clean_data_text(raw.get("title", ""), 200),

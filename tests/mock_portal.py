@@ -75,6 +75,8 @@ class PortalState:
     detail_links: bool = True
     # « action » : comme le portail réel, menu Details → get_detailpm('ID') ouvre la fiche dans un onglet.
     detail_style: str = "action"
+    # Portail réel : get_detailpm('ID') en personne morale, get_details('ID') en personne physique.
+    detail_function: str = "get_detailpm"
     session_expired: bool = False
     autocomplete_init_delay_ms: int = 0
     # Portail réel : la navigation lancée par le clic sur une carte de mode démarre après coup.
@@ -327,7 +329,7 @@ def results_html(state: PortalState, page: int) -> str:
         elif state.detail_style == "action":
             link = (f'<div class="dropdown"><button class="btn btn-secondary dropdown-toggle" type="button">Details</button>'
                     f'<div class="dropdown-menu" style="display:none">'
-                    f'<a class="dropdown-item" onclick="get_detailpm(\'{detail_id(company)}\')"><span>Details</span></a>'
+                    f'<a class="dropdown-item" onclick="{state.detail_function}(\'{detail_id(company)}\')"><span>Details</span></a>'
                     f'<a class="dropdown-item grisee" onclick="goToAbonnement()"><span>BOAL</span></a></div></div>')
         else:
             link = f'<a href="{DEFAULT_ENTERPRISE_SEARCH_ROUTE}/-/fiche/{company.ident}?p_auth=XYZ987&jsessionid=S1">Détail</a>'
@@ -360,6 +362,7 @@ document.querySelectorAll('.dropdown-toggle').forEach(button => button.addEventL
   menu.style.display = menu.style.display === 'none' ? 'block' : 'none';
 }));
 function goToAbonnement() {}
+function get_details(id) { return get_detailpm(id); }
 function get_detailpm(id) {
   // Portail réel : requête AJAX puis ouverture de la fiche dans un nouvel onglet.
   setTimeout(() => window.open('""" + DEFAULT_ENTERPRISE_SEARCH_ROUTE + """/-/fiche/' + id), 800);

@@ -151,6 +151,18 @@ class MockPortalEndToEndTests(unittest.TestCase):
         self.assertIn("période d'inscription", str(caught.exception))
         self.assertEqual(len(self.portal.state.submissions), submissions + 1)
 
+    def test_natural_person_details_use_get_details(self) -> None:
+        # Portail réel, personne physique : l'entrée « Détail » appelle get_details('ID').
+        self.portal.state.detail_function = "get_details"
+        try:
+            observation = self.search(BASE)
+            link = observation.row_links[0]
+            self.assertEqual(link, "sidjilcom-fiche:get_details:34B00000000001")
+            details = self.session.read_enterprise_details([("k0", link)]).result(timeout=60)
+            self.assertIn(["Information Société — NIF", "000340000000001"], details[0]["fields"])
+        finally:
+            self.portal.state.detail_function = "get_detailpm"
+
     def test_href_detail_links_are_still_sanitized_and_read(self) -> None:
         self.portal.state.detail_style = "href"
         try:
