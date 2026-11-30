@@ -670,6 +670,58 @@ class SessionManagerTests(unittest.TestCase):
             self.assertNotIn(secret, error_message)
             self.assertIn("Impossible", error_message)
 
+    def test_browser_window_is_hidden_once_connected_and_shown_on_request_or_for_login(self) -> None:
+        class WindowBrowser(FakeBrowser):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.window_calls: list[bool] = []
+                self.start_hidden = False
+                self.progress_callback = None
+
+            def set_window_visible(self, visible: bool) -> None:
+                self.window_calls.append(visible)
+
+        browser = WindowBrowser(PageEvidence(
+            on_portal=True, has_login_form=False, has_authenticated_marker=True, has_expired_notice=False,
+        ))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            manager = self.make_manager(browser, temp_dir)
+            manager.connect()
+            self.wait_for_state(manager, SessionState.CONNECTED)
+            deadline = time.time() + 2
+            while browser.window_calls[-1:] != [False] and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(browser.window_calls[-1], False)
+            self.assertIs(browser.progress_callback.__self__, manager)
+            manager.set_browser_visible(True)
+            deadline = time.time() + 2
+            while browser.window_calls[-1:] != [True] and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(browser.window_calls[-1], True)
+            # Reconnexion exigée par le portail : la fenêtre revient même si l'utilisateur l'a cachée.
+            manager.set_browser_visible(False)
+            deadline = time.time() + 2
+            while browser.window_calls[-1:] != [False] and time.time() < deadline:
+                time.sleep(0.02)
+            browser.evidence = PageEvidence(
+                on_portal=True, has_login_form=True, has_authenticated_marker=False, has_expired_notice=False,
+            )
+            manager.verify_session()
+            deadline = time.time() + 2
+            while browser.window_calls[-1:] != [True] and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(browser.window_calls[-1], True)
+            self.assertTrue(manager.close(timeout=1))
+
+    def test_progress_is_reported_and_cleared(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            manager = self.make_manager(FakeBrowser(), temp_dir)
+            self.assertIsNone(manager.progress)
+            manager.report_progress("fiches", 3, 50, "Fiche 4/50")
+            self.assertEqual(manager.progress, ("fiches", 3, 50, "Fiche 4/50"))
+            manager.clear_progress()
+            self.assertIsNone(manager.progress)
+
     def test_profile_already_open_by_another_instance_gives_a_clear_message(self) -> None:
         from sidjily.sidjilcom.browser import BrowserProfileInUse
 

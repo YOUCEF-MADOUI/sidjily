@@ -495,12 +495,22 @@ class MockPortalBrowser(PlaywrightBrowser):
 
         self._playwright = sync_playwright().start()
         executable = os.environ.get("SIDJILY_TEST_CHROMIUM") or None
-        self._chromium = self._playwright.chromium.launch(headless=True, executable_path=executable)
+        # Mêmes options anti-ralentissement que le vrai navigateur (fenêtre cachée hors de l'écran).
+        self._chromium = self._playwright.chromium.launch(
+            headless=True, executable_path=executable,
+            args=["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
+                  "--disable-background-timer-throttling"],
+        )
         self._context = self._chromium.new_context()
         self._context.route(f"{HOST}/**", self.portal.handle)
         self._page = self._context.new_page()
         self._page.goto(config.url, wait_until="domcontentloaded", timeout=config.navigation_timeout_ms)
         self._autocomplete_tester = AutocompleteTester(PlaywrightAutocompleteDriver(self._page, config.url))
+
+    def set_window_visible(self, visible: bool, pages=None) -> None:  # noqa: ANN001
+        # Chromium sans affichage : pas de vraie fenêtre à déplacer; on enregistre la demande.
+        self._window_hidden = not visible
+        self.window_calls = getattr(self, "window_calls", []) + [visible]
 
     def close(self) -> None:
         super().close()

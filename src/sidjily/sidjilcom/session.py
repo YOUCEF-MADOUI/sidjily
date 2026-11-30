@@ -144,11 +144,53 @@ class SidjilcomSessionManager:
         self._snapshot = SessionSnapshot(SessionState.DISCONNECTED, self._MESSAGES[SessionState.DISCONNECTED])
         self._previously_connected = self.config.connected_marker_path.is_file()
         self._confirmed_connected_this_run = False
+        # Fenêtre Chromium : cachée hors de l'écran sauf si l'utilisateur veut la voir ou doit se connecter.
+        self._show_browser = False
+        self._window_shown: bool | None = None
+        # Avancement de l'opération en cours : (type, actuel, total, libellé).
+        self._progress: tuple[str, int, int, str] | None = None
 
     @property
     def snapshot(self) -> SessionSnapshot:
         with self._lock:
             return self._snapshot
+
+    @property
+    def progress(self) -> tuple[str, int, int, str] | None:
+        with self._lock:
+            return self._progress
+
+    def report_progress(self, kind: str, current: int, total: int, label: str) -> None:
+        with self._lock:
+            self._progress = (kind, int(current), int(total), str(label))
+
+    def clear_progress(self) -> None:
+        with self._lock:
+            self._progress = None
+
+    def set_browser_visible(self, visible: bool) -> None:
+        """Préférence « Afficher Chromium » : appliquée tout de suite si le navigateur est ouvert."""
+        with self._lock:
+            self._show_browser = bool(visible)
+            if self._thread is not None and self._thread.is_alive():
+                self._commands.put("window")
+
+    def _apply_window(self, browser: BrowserAdapter) -> None:
+        setter = getattr(browser, "set_window_visible", None)
+        if setter is None:
+            return
+        state = self.snapshot.state
+        # La connexion se fait toujours dans une fenêtre visible.
+        wanted = self._show_browser or state in (
+            SessionState.WAITING_FOR_LOGIN, SessionState.SESSION_EXPIRED, SessionState.CONNECTING,
+        )
+        if wanted == self._window_shown:
+            return
+        try:
+            setter(wanted)
+            self._window_shown = wanted
+        except Exception as exc:
+            self._logger.warning("Fenêtre Chromium non déplacée (type=%s).", type(exc).__name__)
 
     @property
     def is_running(self) -> bool:
@@ -309,11 +351,20 @@ class SidjilcomSessionManager:
         failure: Exception | None = None
         try:
             browser = self._browser_factory()
+            self._window_shown = None
+            if hasattr(browser, "progress_callback"):
+                browser.progress_callback = self.report_progress
+            if hasattr(browser, "start_hidden"):
+                # Déjà connecté auparavant et fenêtre non demandée : Chromium démarre hors de l'écran.
+                browser.start_hidden = self._previously_connected and not self._show_browser
+                if browser.start_hidden:
+                    self._window_shown = False
             browser.open(self.config)
             # Vérifier automatiquement une route qui exige réellement la session: la page
             # revient sur le formulaire après connexion, ou redirige vers login si nécessaire.
             browser.probe_authenticated_route(self.config)
             self._check_page(browser)
+            self._apply_window(browser)
             while not self._disconnect_requested.is_set():
                 try:
                     command = self._commands.get(timeout=self.config.poll_interval_seconds)
@@ -325,6 +376,7 @@ class SidjilcomSessionManager:
                     self._execute_command(browser, command)
                 elif command in ("poll", "verify"):
                     self._check_page(browser)
+                self._apply_window(browser)
         except Exception as exc:  # détails volontairement exclus des logs et de l'interface
             failure = exc
             if not self._disconnect_requested.is_set():

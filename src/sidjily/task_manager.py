@@ -916,6 +916,30 @@ class TaskManager:
             raise KeyError(f"Recherche introuvable : {search_id}")
         return self._search_from_row(row)
 
+    def rename_search(self, search_id: str, name: str) -> None:
+        clean = " ".join(str(name).split())[:120]
+        if not clean:
+            raise ValueError("Le nom de la recherche ne peut pas être vide.")
+        with self.database.connection(immediate=True) as connection:
+            updated = connection.execute(
+                "UPDATE searches SET name = ?, updated_at = ? WHERE id = ?", (clean, utc_now(), search_id)
+            ).rowcount
+            if not updated:
+                raise KeyError(f"Recherche introuvable : {search_id}")
+
+    def delete_search(self, search_id: str) -> None:
+        """Supprime une recherche, ses résultats, fiches, tâches et journal; jamais une recherche en cours."""
+        with self.database.connection(immediate=True) as connection:
+            if connection.execute("SELECT 1 FROM searches WHERE id = ?", (search_id,)).fetchone() is None:
+                raise KeyError(f"Recherche introuvable : {search_id}")
+            running = connection.execute(
+                "SELECT 1 FROM tasks WHERE search_id = ? AND status = ? LIMIT 1", (search_id, Status.RUNNING)
+            ).fetchone()
+            if running is not None:
+                raise InvalidTransition("Une recherche en cours ne peut pas être supprimée.")
+            self._reconcile_controlled_search_reservation(connection)
+            connection.execute("DELETE FROM searches WHERE id = ?", (search_id,))
+
     def list_searches(self, limit: int = 100) -> list[Search]:
         with self.database.connection() as connection:
             rows = connection.execute(

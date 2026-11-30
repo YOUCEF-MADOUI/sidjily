@@ -218,6 +218,27 @@ class TaskManagerTests(unittest.TestCase):
         # Les deux tentatives restent visibles dans l'historique.
         self.assertEqual(len(self.manager.list_searches()), 2)
 
+    def test_rename_and_delete_a_finished_search_with_its_results(self) -> None:
+        search = self.manager.create_controlled_search("Ancienne", {"mode": "PERSONNE_MORALE", "activite": "442102"})
+        self.manager.start_controlled_search(search.id)
+        self.manager.update_controlled_search_step(search.id, "submitting")
+        self.manager.complete_controlled_search(search.id, {"result_count": 1, "no_results": False})
+        self.manager.store_search_results(search.id, ("RC",), (("34B1",),), page=1)
+        self.manager.rename_search(search.id, "  Importateurs   BBA ")
+        self.assertEqual(self.manager.get_search(search.id).name, "Importateurs BBA")
+        with self.assertRaises(ValueError):
+            self.manager.rename_search(search.id, "   ")
+        self.manager.delete_search(search.id)
+        self.assertNotIn(search.id, [item.id for item in self.manager.list_searches()])
+        with self.assertRaises(KeyError):
+            self.manager.get_search(search.id)
+
+    def test_running_search_cannot_be_deleted(self) -> None:
+        search = self.manager.create_controlled_search("En cours", {"mode": "PERSONNE_MORALE", "activite": "442102"})
+        self.manager.start_controlled_search(search.id)
+        with self.assertRaises(InvalidTransition):
+            self.manager.delete_search(search.id)
+
     def test_portal_refusal_over_300_results_is_a_known_outcome(self) -> None:
         search = self.manager.create_controlled_search(
             "Trop large", {"mode": "PERSONNE_MORALE", "commune_wilaya": "16000"}

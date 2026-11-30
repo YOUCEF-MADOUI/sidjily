@@ -763,6 +763,10 @@ class PlaywrightBrowser:
         self._page = None
         self._autocomplete_tester: AutocompleteTester | None = None
         self._real_form_snapshots: list[tuple[str, tuple[tuple[str, ...], ...]]] = []
+        # Renseignés par le gestionnaire de session : avancement et démarrage hors de l'écran.
+        self.progress_callback: Callable[[str, int, int, str], None] | None = None
+        self.start_hidden = False
+        self._window_hidden = False
 
     def open(self, config: SessionConfig) -> None:
         # Import paresseux : les tests mockés et les fonctions hors session ne lancent pas Chromium.
@@ -783,7 +787,14 @@ class PlaywrightBrowser:
             headless=config.headless,
             accept_downloads=False,
             timeout=config.navigation_timeout_ms,
-            args=["--no-first-run"],
+            args=[
+                "--no-first-run",
+                # Fenêtre cachée hors de l'écran : Chromium ne doit pas ralentir la page pour autant.
+                "--disable-backgrounding-occluded-windows",
+                "--disable-renderer-backgrounding",
+                "--disable-background-timer-throttling",
+                *(["--window-position=-32000,-32000"] if self.start_hidden else []),
+            ],
         )
         pages = self._context.pages
         self._page = pages[0] if pages else self._context.new_page()
@@ -791,6 +802,39 @@ class PlaywrightBrowser:
         self._autocomplete_tester = AutocompleteTester(
             PlaywrightAutocompleteDriver(self._page, config.url)
         )
+
+    def _report(self, kind: str, current: int, total: int, label: str) -> None:
+        if self.progress_callback is not None:
+            try:
+                self.progress_callback(kind, current, total, label)
+            except Exception:
+                pass
+
+    def set_window_visible(self, visible: bool, pages: list[Any] | None = None) -> None:
+        """Place la ou les fenêtres Chromium à l'écran ou hors de l'écran (protocole CDP)."""
+        if self._context is None:
+            return
+        self._window_hidden = not visible
+        targets = pages if pages is not None else [page for page in self._context.pages if not page.is_closed()]
+        seen: set[int] = set()
+        for page in targets:
+            session = self._context.new_cdp_session(page)
+            try:
+                window_id = int(session.send("Browser.getWindowForTarget")["windowId"])
+                if window_id in seen:
+                    continue
+                seen.add(window_id)
+                session.send("Browser.setWindowBounds", {"windowId": window_id, "bounds": {"windowState": "normal"}})
+                bounds = (
+                    {"left": 60, "top": 40, "width": 1280, "height": 900}
+                    if visible else {"left": -32000, "top": -32000}
+                )
+                session.send("Browser.setWindowBounds", {"windowId": window_id, "bounds": bounds})
+            finally:
+                try:
+                    session.detach()
+                except Exception:
+                    pass
 
     def probe_authenticated_route(self, config: SessionConfig) -> None:
         """Vérifie l'accès réel en ouvrant la page protégée, sans cliquer ni soumettre."""
@@ -1463,6 +1507,7 @@ class PlaywrightBrowser:
 
         def run_window(lower: date, upper: date) -> tuple[str, int]:
             nonlocal columns
+            self._report("period", len(rows), 0, f"Période {lower:%d/%m/%Y} → {upper:%d/%m/%Y} — {len(rows)} ligne(s)")
             observation = None
             for attempt in range(2):
                 try:
@@ -1581,7 +1626,14 @@ class PlaywrightBrowser:
         )
         pages: list[SearchObservation] = []
         previous_rows: tuple[tuple[str, ...], ...] | None = None
+        try:
+            first = driver.observe_results()
+            per_page = max(1, len(first.rows))
+            total_pages = -(-first.result_count // per_page) if first.result_count else 0
+        except Exception:
+            total_pages = 0
         for _ in range(max(0, max_pages)):
+            self._report("pages", len(pages) + 1, total_pages, f"Page {len(pages) + 1}" + (f"/{total_pages}" if total_pages else ""))
             if not driver.navigate_next_page():
                 break
             observation = driver.observe_results()
@@ -1603,8 +1655,11 @@ class PlaywrightBrowser:
             self._page, config.url, lambda _mode: None, self._autocomplete_tester,
             timeout_ms=config.navigation_timeout_ms,
         )
+        if self._window_hidden:
+            driver._on_popup = lambda popup: self.set_window_visible(False, [popup])
         details: list[dict[str, object]] = []
         for index, (key, url) in enumerate(items):
+            self._report("fiches", index, len(items), f"Fiche {index + 1}/{len(items)}")
             if index:
                 self._page.wait_for_timeout(800)
             try:

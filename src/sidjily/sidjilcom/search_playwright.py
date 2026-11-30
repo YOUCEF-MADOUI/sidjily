@@ -427,6 +427,8 @@ class PlaywrightSearchDriver:
         self._page = page
         # Le portail réel répond à « Rechercher » par une requête AJAX de 10 à 20 s.
         self._results_timeout_ms = results_timeout_ms
+        # Appelé sur l'onglet de fiche ouvert par le portail (pour le cacher avec Chromium).
+        self._on_popup: Callable[[Any], None] | None = None
         self._portal_url = portal_url
         self._select_mode_callback = select_mode
         self._autocomplete_tester = autocomplete_tester or AutocompleteTester(
@@ -1663,6 +1665,8 @@ class PlaywrightSearchDriver:
                     # Ligne d'une autre page de résultats : même fonction du portail, même identifiant.
                     self._page.evaluate("([name, id]) => window[name](id)", [function, ident])
             detail_page = popup.value
+            if self._on_popup is not None:
+                self._on_popup(detail_page)
         except SearchExecutionError:
             raise
         except Exception:
