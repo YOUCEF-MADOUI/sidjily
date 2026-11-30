@@ -55,41 +55,32 @@ class SearchPreparationUiContractTests(unittest.TestCase):
         self.assertLess(launch_source.index("if not confirmed"), launch_source.index("self.launch_confirmed = True"))
         self.assertIn("self.window.destroy()", launch_source)
 
-    def test_new_find_and_continue_actions_share_one_preparation_dialog(self) -> None:
+    def test_main_window_launch_requires_explicit_confirmation(self) -> None:
         app_node, _source = class_source("SidjilyApp")
-        _new_node, new_source = method_source(app_node, "new_search")
-        _continue_node, continue_source = method_source(app_node, "resume_selected")
-        _consume_node, consume_source = method_source(app_node, "_consume_session_operation")
-        _find_node, find_source = method_source(app_node, "_open_enterprise_search")
-        dialog_classes = [
-            node for node in APP_TREE.body
-            if isinstance(node, ast.ClassDef) and node.name == "_NewSearchDialog"
-        ]
-        self.assertEqual(len(dialog_classes), 1)
-        self.assertIn("self._open_preparation_dialog()", new_source)
-        self.assertNotIn("self._begin_preparation()", new_source)
-        self.assertIn("self._open_preparation_dialog(draft)", continue_source)
+        _launch_node, launch_source = method_source(app_node, "_launch_inline_search")
+        self.assertIn("askyesno", launch_source)
+        self.assertIn("Lancer cette recherche réelle maintenant ?", launch_source)
+        self.assertLess(launch_source.index("if not confirmed"), launch_source.index("_start_confirmed_controlled_search"))
         _start_node, start_source = method_source(app_node, "_start_confirmed_controlled_search")
         self.assertIn("confirmed=True", start_source)
         self.assertIn("on_pre_submit", start_source)
-        self.assertIn("promote_draft_to_controlled_search", start_source)
-        self.assertIn('self._pending_navigation_action = "prepare"', find_source)
-        self.assertIn("self.session_manager.open_enterprise_search()", find_source)
-        self.assertIn("self._open_preparation_dialog(draft)", consume_source)
-        self.assertIn("diagnose_search_results", class_source("SidjilyApp")[1])
-        self.assertIn("store_unknown_search_diagnostic", class_source("SidjilyApp")[1])
+        self.assertIn("split_periods=True", start_source)
+        _advanced_node, advanced_source = method_source(app_node, "_open_advanced_criteria")
+        self.assertIn("_NewSearchDialog(self.root, launch_mode=True)", advanced_source)
+        self.assertIn("dialog.launch_confirmed", advanced_source)
 
-    def test_diagnostics_are_built_in_a_collapsible_developer_area(self) -> None:
+    def test_main_window_has_menus_and_no_developer_tools(self) -> None:
         app_node, _source = class_source("SidjilyApp")
         _ui_node, ui_source = method_source(app_node, "_build_ui")
-        _toggle_node, toggle_source = method_source(app_node, "_toggle_developer_tools")
-        _developer_node, developer_source = method_source(app_node, "_build_developer_tools")
-        self.assertIn('text="Outils développeur  ▸"', ui_source)
-        self.assertIn('self.developer_content = ttk.LabelFrame', ui_source)
-        self.assertIn("self.developer_content.pack_forget()", toggle_source)
-        self.assertIn("self.developer_content.pack(", toggle_source)
-        self.assertIn('text="Diagnostiquer la page"', developer_source)
-        self.assertNotIn('text="Diagnostiquer la page"', ui_source)
+        _menu_node, menu_source = method_source(app_node, "_build_menus")
+        self.assertNotIn("Outils développeur", ui_source)
+        for label in ('label="Fichier"', 'label="Édition"', 'label="Paramètres"',
+                      'label="Afficher Chromium pendant les recherches"', 'label="Exporter en Excel…"'):
+            self.assertIn(label, menu_source)
+        for text in ('text="Personne morale"', 'text="Activité"', 'text="Commune / Wilaya"',
+                     'text="Critères avancés…"', 'text="Lancer la recherche"'):
+            self.assertIn(text.replace('text="Personne morale"', '"Personne morale"'), ui_source)
+        self.assertIn("ttk.Progressbar", ui_source)
 
 
 if __name__ == "__main__":

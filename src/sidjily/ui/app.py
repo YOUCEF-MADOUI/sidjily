@@ -8,12 +8,6 @@ from typing import Any
 
 from sidjily.export import write_xlsx
 from sidjily.models import Search, Status
-from sidjily.sidjilcom.autocomplete import (
-    AUTOCOMPLETE_FIELD_LABELS,
-    AutocompleteObservation,
-    AutocompleteSelectionResult,
-    AutocompleteTestStatus,
-)
 from sidjily.sidjilcom.criteria import (
     SIDJILCOM_CONTROL_MAP,
     ComponentType,
@@ -79,14 +73,9 @@ CONTROLLED_STEP_LABELS = {
 }
 
 OBSERVED_CONTROLS_SETTING = "sidjilcom_observed_controls"
+SHOW_BROWSER_SETTING = "show_browser"
+AUTO_DETAILS_SETTING = "auto_read_details"
 MAX_RESULT_PAGES = 50
-
-FORM_DIAGNOSTIC_STAGES = {
-    "Après navigation": "after_navigation",
-    "Après sélection de la Wilaya": "after_wilaya_selection",
-    "Juste avant soumission (sans soumettre)": "before_submission",
-}
-
 
 class SidjilyApp:
     def __init__(
@@ -113,106 +102,90 @@ class SidjilyApp:
         except Exception:
             pass
         self.root.title("SIDJILY — Gestion des recherches")
-        self.root.geometry("940x600")
+        self.root.geometry("980x760")
         self.root.minsize(760, 460)
         self.selected_search_id: str | None = None
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.form_name = tk.StringVar()
+        self.form_mode = tk.StringVar(value="Personne morale")
+        self.form_activite = tk.StringVar()
+        self.form_wilaya = tk.StringVar()
+        self.show_browser = tk.BooleanVar(value=bool(self.manager.load_setting(SHOW_BROWSER_SETTING, False)))
+        self.auto_details = tk.BooleanVar(value=bool(self.manager.load_setting(AUTO_DETAILS_SETTING, True)))
+        self.session_manager.set_browser_visible(bool(self.show_browser.get()))
+        self._fiche_progress: tuple[str, int, int] | None = None
+        self._progress_finished = False
+        self._auto_capture_started = False
         self._build_ui()
         self.refresh()
         self._poll_session()
 
     def _build_ui(self) -> None:
-        container = ttk.Frame(self.root, padding=18)
+        self._build_menus()
+        container = ttk.Frame(self.root, padding=(18, 12, 18, 12))
         container.pack(fill="both", expand=True)
-        ttk.Label(container, text="SIDJILY", font=("Segoe UI", 22, "bold")).pack(anchor="w")
-        ttk.Label(
-            container,
-            text="Préparez vos critères localement. Une recherche réelle ne part qu'après confirmation explicite dans SIDJILY.",
-            wraplength=880,
-        ).pack(anchor="w", pady=(2, 12))
 
-        session_panel = ttk.LabelFrame(container, text="CONNEXION SIDJILCOM", padding=10)
-        session_panel.pack(fill="x", pady=(0, 10))
-        session_info = ttk.Frame(session_panel)
-        session_info.pack(side="left", fill="x", expand=True)
-        self.session_indicator = ttk.Label(
-            session_info, text="🔴 Non connecté", font=("Segoe UI", 10, "bold")
-        )
-        self.session_indicator.pack(anchor="w")
-        self.session_message = ttk.Label(
-            session_info,
-            text="Aucune session Sidjilcom ouverte.",
-            wraplength=520,
-        )
-        self.session_message.pack(anchor="w", pady=(3, 0))
-        session_buttons = ttk.Frame(session_panel)
-        session_buttons.pack(side="right", padx=(10, 0))
-        self.connect_button = ttk.Button(
-            session_buttons, text="Ouvrir Sidjilcom", command=self._connect_sidjilcom
-        )
+        # --- En-tête et connexion -------------------------------------------------------
+        header = ttk.Frame(container)
+        header.pack(fill="x")
+        ttk.Label(header, text="SIDJILY", font=("Segoe UI", 20, "bold")).pack(side="left")
+        session_buttons = ttk.Frame(header)
+        session_buttons.pack(side="right")
+        self.connect_button = ttk.Button(session_buttons, text="Se connecter", command=self._connect_sidjilcom)
         self.connect_button.pack(side="left")
-        self.verify_button = ttk.Button(
-            session_buttons, text="Vérifier la session", command=self._verify_sidjilcom
-        )
-        self.verify_button.pack(side="left", padx=6)
-        self.disconnect_button = ttk.Button(
-            session_buttons, text="Déconnecter", command=self._disconnect_sidjilcom
-        )
-        self.disconnect_button.pack(side="left")
+        self.disconnect_button = ttk.Button(session_buttons, text="Déconnecter", command=self._disconnect_sidjilcom)
+        self.disconnect_button.pack(side="left", padx=(6, 0))
+        session_info = ttk.Frame(header)
+        session_info.pack(side="right", padx=14)
+        self.session_indicator = ttk.Label(session_info, text="🔴 Non connecté", font=("Segoe UI", 10, "bold"))
+        self.session_indicator.pack(anchor="e")
+        self.session_message = ttk.Label(session_info, text="Aucune session Sidjilcom ouverte.", foreground="#555555")
+        self.session_message.pack(anchor="e")
 
-        search_panel = ttk.LabelFrame(container, text="RECHERCHE", padding=10)
-        search_panel.pack(fill="x", pady=(0, 10))
+        # --- Formulaire de recherche ----------------------------------------------------
+        form = ttk.LabelFrame(container, text="Nouvelle recherche", padding=12)
+        form.pack(fill="x", pady=(12, 8))
+        form.columnconfigure(1, weight=1)
+        form.columnconfigure(3, weight=1)
+        ttk.Label(form, text="Nom").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=4)
+        self.name_entry = ttk.Entry(form, textvariable=self.form_name)
+        self.name_entry.grid(row=0, column=1, sticky="ew", pady=4)
+        modes = ttk.Frame(form)
+        modes.grid(row=0, column=2, columnspan=2, sticky="w", padx=(18, 0))
+        for label in ("Personne morale", "Personne physique"):
+            ttk.Radiobutton(modes, text=label, value=label, variable=self.form_mode).pack(side="left", padx=(0, 14))
+        ttk.Label(form, text="Activité").grid(row=1, column=0, sticky="w", padx=(0, 8), pady=4)
+        ttk.Entry(form, textvariable=self.form_activite).grid(row=1, column=1, sticky="ew", pady=4)
+        ttk.Label(form, text="Commune / Wilaya").grid(row=1, column=2, sticky="w", padx=(18, 8), pady=4)
+        ttk.Entry(form, textvariable=self.form_wilaya).grid(row=1, column=3, sticky="ew", pady=4)
         ttk.Label(
-            search_panel,
-            text="Trouver une entreprise vérifie la session et ouvre le portail; Nouvelle recherche ouvre directement le formulaire SIDJILY.",
-            wraplength=850,
-        ).pack(anchor="w", pady=(0, 8))
-        search_buttons = ttk.Frame(search_panel)
-        search_buttons.pack(fill="x")
-        self.enterprise_search_button = ttk.Button(
-            search_buttons, text="Trouver une entreprise", command=self._open_enterprise_search
-        )
-        self.enterprise_search_button.pack(side="left")
-        self.new_search_button = ttk.Button(
-            search_buttons, text="Nouvelle recherche", command=self.new_search
-        )
-        self.new_search_button.pack(side="left", padx=8)
-        self.continue_button = ttk.Button(
-            search_buttons, text="Continuer la recherche", command=self.resume_selected
-        )
-        self.continue_button.pack(side="left")
-        self.capture_controls_button = ttk.Button(
-            search_buttons, text="Capturer les listes du portail", command=self._capture_search_controls
-        )
-        self.capture_controls_button.pack(side="left", padx=8)
-        self.auto_details = tk.BooleanVar(value=True)
-        ttk.Checkbutton(
-            search_buttons,
-            text="Lire automatiquement toutes les fiches après la recherche",
-            variable=self.auto_details,
-        ).pack(side="left", padx=8)
-        self.catalog_status = ttk.Label(search_panel, text=self._catalog_status_text(), foreground="#555555")
-        self.catalog_status.pack(anchor="w", pady=(7, 0))
-        ttk.Label(
-            search_panel,
-            text="L'aperçu et l'enregistrement sont locaux. Une recherche réelle n'est lancée qu'après confirmation explicite.",
-            foreground="#555555",
-        ).pack(anchor="w", pady=(2, 0))
+            form,
+            text="Code ou libellé, comme sur le portail (ex. 442102, 34000). Conformité « Oui » et état « Actif » "
+                 "sont cochés par défaut; les autres critères sont dans « Critères avancés ».",
+            foreground="#555555", wraplength=820,
+        ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(2, 6))
+        actions = ttk.Frame(form)
+        actions.grid(row=3, column=0, columnspan=4, sticky="ew")
+        ttk.Button(actions, text="Critères avancés…", command=self._open_advanced_criteria).pack(side="left")
+        self.launch_button = ttk.Button(actions, text="Lancer la recherche", command=self._launch_inline_search)
+        self.launch_button.pack(side="right")
 
-        self.developer_toggle = ttk.Button(
-            container, text="Outils développeur  ▸", command=self._toggle_developer_tools
-        )
-        self.developer_toggle.pack(anchor="w", pady=(0, 5))
-        self.developer_content = ttk.LabelFrame(container, text="Outils développeur", padding=8)
-        self._developer_tools_visible = False
-        self._build_developer_tools(self.developer_content)
+        # --- Avancement -------------------------------------------------------------------
+        progress = ttk.Frame(container)
+        progress.pack(fill="x", pady=(0, 8))
+        self.progress_bar = ttk.Progressbar(progress, maximum=100, mode="determinate")
+        self.progress_bar.pack(fill="x")
+        progress_text = ttk.Frame(progress)
+        progress_text.pack(fill="x")
+        self.diagnostic_output = ttk.Label(progress_text, text="Prêt.", foreground="#333333")
+        self.diagnostic_output.pack(side="left")
+        self.progress_percent = ttk.Label(progress_text, text="", font=("Segoe UI", 9, "bold"))
+        self.progress_percent.pack(side="right")
 
+        # --- Recherches -------------------------------------------------------------------
         history_toolbar = ttk.Frame(container)
-        history_toolbar.pack(fill="x", pady=(3, 4))
-        ttk.Label(history_toolbar, text="Recherches enregistrées / brouillons", font=("Segoe UI", 10, "bold")).pack(side="left")
-        self.pause_button = ttk.Button(history_toolbar, text="Suspendre", command=self.pause_selected)
-        self.pause_button.pack(side="right")
-        ttk.Button(history_toolbar, text="Actualiser", command=self.refresh).pack(side="right", padx=7)
+        history_toolbar.pack(fill="x", pady=(4, 4))
+        ttk.Label(history_toolbar, text="Mes recherches", font=("Segoe UI", 10, "bold")).pack(side="left")
         self.export_csv_button = ttk.Button(
             history_toolbar, text="Exporter Excel", command=self._export_csv, state="disabled"
         )
@@ -222,137 +195,221 @@ class SidjilyApp:
         )
         self.results_button.pack(side="right", padx=7)
 
-        columns = ("status", "progress", "created", "criteria")
-        self.table = ttk.Treeview(container, columns=columns, show="tree headings", selectmode="browse")
-        self.table.heading("#0", text="Recherche / brouillon")
+        columns = ("status", "rows", "created", "criteria")
+        self.table = ttk.Treeview(container, columns=columns, show="tree headings", selectmode="browse", height=8)
+        self.table.heading("#0", text="Recherche")
         self.table.heading("status", text="État")
-        self.table.heading("progress", text="Tâches terminées")
-        self.table.heading("created", text="Créée le (UTC)")
+        self.table.heading("rows", text="Lignes")
+        self.table.heading("created", text="Créée le")
         self.table.heading("criteria", text="Critères")
-        self.table.column("#0", width=220, minwidth=150)
+        self.table.column("#0", width=210, minwidth=140)
         self.table.column("status", width=110, anchor="center")
-        self.table.column("progress", width=125, anchor="center")
-        self.table.column("created", width=150)
-        self.table.column("criteria", width=300)
+        self.table.column("rows", width=70, anchor="center")
+        self.table.column("created", width=130)
+        self.table.column("criteria", width=330)
         self.table.pack(fill="both", expand=True)
         self.table.bind("<<TreeviewSelect>>", self._on_select)
 
-        self.details = ttk.Label(
-            container,
-            text="Sélectionnez un brouillon pour voir son récapitulatif et le reprendre.",
-            wraplength=890,
-        )
-        self.details.pack(anchor="w", pady=(10, 0))
-        self.footer = ttk.Label(
-            container,
-            text="Brouillons et critères enregistrés localement dans SQLite.",
-            foreground="#555555",
-        )
-        self.footer.pack(anchor="w", pady=(6, 0))
-
-    def _build_developer_tools(self, parent: ttk.LabelFrame) -> None:
-        navigation_panel = ttk.Frame(parent)
-        navigation_panel.pack(fill="x")
-        navigation_buttons = ttk.Frame(navigation_panel)
-        navigation_buttons.pack(fill="x")
-        self.home_button = ttk.Button(
-            navigation_buttons, text="Accueil Sidjilcom", command=self._go_home
-        )
-        self.home_button.pack(side="left")
-        self.dashboard_button = ttk.Button(
-            navigation_buttons, text="Tableau de bord", command=self._open_dashboard
-        )
-        self.dashboard_button.pack(side="left", padx=8)
-        self.diagnostics_button = ttk.Button(
-            navigation_buttons, text="Diagnostiquer la page", command=self._diagnose_page
-        )
-        self.diagnostics_button.pack(side="left")
-        self.search_modes_button = ttk.Button(
-            navigation_buttons,
-            text="Analyser personnes physiques / morales",
-            command=self._diagnose_search_modes,
-        )
-        self.search_modes_button.pack(side="left", padx=8)
-        self.autocomplete_button = ttk.Button(
-            navigation_buttons,
-            text="Tester une autocomplétion",
-            command=self._test_autocomplete,
-        )
-        self.autocomplete_button.pack(side="left", padx=8)
-        self.result_observation_button = ttk.Button(
-            navigation_buttons,
-            text="Diagnostiquer le résultat (lecture seule)",
-            command=self._diagnose_current_search_results,
-        )
-        self.result_observation_button.pack(side="left", padx=8)
-
-        form_diagnostic_controls = ttk.Frame(parent)
-        form_diagnostic_controls.pack(fill="x", pady=(7, 0))
-        ttk.Label(form_diagnostic_controls, text="Capture à comparer :").pack(side="left")
-        self.form_diagnostic_stage = ttk.Combobox(
-            form_diagnostic_controls,
-            values=tuple(FORM_DIAGNOSTIC_STAGES),
-            state="readonly",
-            width=40,
-        )
-        self.form_diagnostic_stage.set("Après navigation")
-        self.form_diagnostic_stage.pack(side="left", padx=8)
-        self.real_form_diagnostic_button = ttk.Button(
-            form_diagnostic_controls,
-            text="Diagnostiquer le formulaire réel",
-            command=self._diagnose_real_search_form,
-        )
-        self.real_form_diagnostic_button.pack(side="left")
-
-        self.diagnostic_output = ttk.Label(
-            parent,
-            text="Aucun diagnostic. Aucune valeur de champ, cookie ou jeton n'est collecté; aucune recherche n'est lancée.",
-            wraplength=880,
-            justify="left",
-        )
-        self.diagnostic_output.pack(anchor="w", pady=(7, 0))
-        report_toolbar = ttk.Frame(parent)
-        report_toolbar.pack(fill="x", pady=(6, 4))
-        self.copy_diagnostic_button = ttk.Button(
-            report_toolbar, text="Copier le diagnostic", command=self._copy_diagnostic, state="disabled"
-        )
-        self.copy_diagnostic_button.pack(side="left")
-        self.save_diagnostic_button = ttk.Button(
-            report_toolbar, text="Enregistrer le diagnostic", command=self._save_diagnostic, state="disabled"
-        )
-        self.save_diagnostic_button.pack(side="left", padx=8)
-        report_frame = ttk.Frame(parent)
-        report_frame.pack(fill="x")
-        self.diagnostic_text = tk.Text(
-            report_frame, height=6, wrap="word", state="disabled", font=("Consolas", 9)
-        )
+        self.details = ttk.Label(container, text="", wraplength=900, foreground="#333333")
+        self.details.pack(anchor="w", pady=(8, 0))
+        report_frame = ttk.LabelFrame(container, text="Rapport", padding=(6, 4))
+        report_frame.pack(fill="x", pady=(6, 0))
+        self.diagnostic_text = tk.Text(report_frame, height=6, wrap="word", state="disabled", font=("Consolas", 9))
         self.diagnostic_text.pack(side="left", fill="x", expand=True)
         report_scrollbar = ttk.Scrollbar(report_frame, orient="vertical", command=self.diagnostic_text.yview)
         report_scrollbar.pack(side="right", fill="y")
         self.diagnostic_text.configure(yscrollcommand=report_scrollbar.set)
-        self._diagnostic_report = ""
+        # État des listes du portail : tenu à jour mais non affiché (capture automatique à la connexion).
+        self.catalog_status = ttk.Label(container, text=self._catalog_status_text())
+        self.footer = ttk.Label(container, text="", foreground="#555555")
+        self.footer.pack(anchor="w")
 
-    def _toggle_developer_tools(self) -> None:
-        if self._developer_tools_visible:
-            self.developer_content.pack_forget()
-            self.developer_toggle.configure(text="Outils développeur  ▸")
-        else:
-            self.developer_content.pack(fill="x", pady=(0, 8), after=self.developer_toggle)
-            self.developer_toggle.configure(text="Outils développeur  ▾")
-        self._developer_tools_visible = not self._developer_tools_visible
+    def _build_menus(self) -> None:
+        menubar = tk.Menu(self.root)
+        file_menu = tk.Menu(menubar, tearoff=False)
+        file_menu.add_command(label="Nouvelle recherche", command=self._reset_search_form)
+        file_menu.add_command(label="Exporter en Excel…", command=self._export_csv)
+        file_menu.add_separator()
+        file_menu.add_command(label="Quitter", command=self._on_close)
+        menubar.add_cascade(label="Fichier", menu=file_menu)
+        edit_menu = tk.Menu(menubar, tearoff=False)
+        edit_menu.add_command(label="Renommer la recherche…", command=self._rename_selected_search)
+        edit_menu.add_command(label="Supprimer la recherche…", command=self._delete_selected_search)
+        menubar.add_cascade(label="Édition", menu=edit_menu)
+        settings_menu = tk.Menu(menubar, tearoff=False)
+        settings_menu.add_checkbutton(
+            label="Afficher Chromium pendant les recherches", variable=self.show_browser,
+            command=self._on_show_browser_changed,
+        )
+        settings_menu.add_checkbutton(
+            label="Lire automatiquement toutes les fiches après la recherche", variable=self.auto_details,
+            command=lambda: self.manager.save_setting(AUTO_DETAILS_SETTING, bool(self.auto_details.get())),
+        )
+        menubar.add_cascade(label="Paramètres", menu=settings_menu)
+        self.root.configure(menu=menubar)
+
+    # --- Paramètres, menus ------------------------------------------------------------------
+    def _on_show_browser_changed(self) -> None:
+        visible = bool(self.show_browser.get())
+        self.manager.save_setting(SHOW_BROWSER_SETTING, visible)
+        self.session_manager.set_browser_visible(visible)
+
+    def _reset_search_form(self) -> None:
+        self.form_name.set("")
+        self.form_activite.set("")
+        self.form_wilaya.set("")
+        self.form_mode.set("Personne morale")
+        self.name_entry.focus_set()
+
+    def _rename_selected_search(self) -> None:
+        search = self._selected_search()
+        if search is None:
+            return
+        from tkinter import simpledialog
+
+        name = simpledialog.askstring("Renommer la recherche", "Nouveau nom :", initialvalue=search.name, parent=self.root)
+        if not name:
+            return
+        try:
+            self.manager.rename_search(search.id, name)
+        except ValueError as exc:
+            messagebox.showwarning("Renommer", str(exc), parent=self.root)
+            return
+        self.refresh()
+
+    def _delete_selected_search(self) -> None:
+        search = self._selected_search()
+        if search is None:
+            return
+        count = self.manager.get_search_result_count(search.id)
+        if not messagebox.askyesno(
+            "Supprimer la recherche",
+            f"Supprimer « {search.name} » et ses {count} ligne(s) de résultats et fiches lues ?\n\n"
+            "Cette suppression est définitive.",
+            parent=self.root,
+        ):
+            return
+        try:
+            self.manager.delete_search(search.id)
+        except (InvalidTransition, KeyError) as exc:
+            messagebox.showwarning("Supprimer", str(exc), parent=self.root)
+            return
+        self.selected_search_id = None
+        self.refresh()
+
+    # --- Lancement depuis la page principale ------------------------------------------------
+    def _inline_payload(self) -> dict[str, Any]:
+        mode = SearchMode.PERSONNE_PHYSIQUE if self.form_mode.get() == "Personne physique" else SearchMode.PERSONNE_MORALE
+        payload: dict[str, Any] = {"mode": mode.value, "conformite_rc": "Oui", "etat_commercant": "Actif"}
+        if self.form_activite.get().strip():
+            payload["activite"] = self.form_activite.get().strip()
+        if self.form_wilaya.get().strip():
+            payload["commune_wilaya"] = self.form_wilaya.get().strip()
+        return payload
+
+    def _inline_name(self) -> str:
+        parts = [self.form_activite.get().strip(), self.form_wilaya.get().strip()]
+        default = " ".join(part for part in parts if part) or "Recherche"
+        return self.form_name.get().strip() or f"{'PP' if self.form_mode.get() == 'Personne physique' else 'PM'} {default}"
+
+    def _launch_inline_search(self) -> None:
+        if self._pending_search_id is not None or (
+            self._pending_search_operation is not None and not self._pending_search_operation.done()
+        ):
+            messagebox.showinfo("Recherche en cours", "Une recherche est déjà en cours.", parent=self.root)
+            return
+        try:
+            criteria = criteria_from_mapping(self._inline_payload())
+            validate_first_controlled_search(criteria)
+            summary = format_criteria_preview(criteria)
+        except (CriteriaValidationError, SearchExecutionError) as exc:
+            messagebox.showwarning("Recherche impossible", str(exc), parent=self.root)
+            return
+        if self.session_manager.snapshot.state != SessionState.CONNECTED:
+            messagebox.showinfo(
+                "Connexion requise",
+                "Cliquez d'abord sur « Se connecter » et connectez-vous à Sidjilcom dans la fenêtre Chromium.",
+                parent=self.root,
+            )
+            return
+        fiches = " puis lire toutes les fiches" if self.auto_details.get() else ""
+        confirmed = messagebox.askyesno(
+            "Lancer la recherche",
+            f"{self._inline_name()}\n\n{summary}\n\n"
+            f"SIDJILY va lancer cette recherche sur Sidjilcom, collecter toutes les pages{fiches}.\n\n"
+            "Lancer cette recherche réelle maintenant ?",
+            parent=self.root,
+        )
+        if not confirmed:
+            return
+        self._start_confirmed_controlled_search(self._inline_name(), criteria)
+
+    def _open_advanced_criteria(self) -> None:
+        """Formulaire complet (forme juridique, dates, conformité…) prérempli avec la page principale."""
+        if self._pending_search_id is not None:
+            messagebox.showinfo("Recherche en cours", "Une recherche est déjà en cours.", parent=self.root)
+            return
+        dialog = _NewSearchDialog(self.root, launch_mode=True)
+        dialog.name.set(self._inline_name())
+        dialog.mode.set(self.form_mode.get())
+        self.root.update_idletasks()
+        for key, variable in (("activite", self.form_activite), ("commune_wilaya", self.form_wilaya)):
+            if key in dialog._variables:
+                dialog._variables[key].set(variable.get().strip())
+        self.root.wait_window(dialog.window)
+        if dialog.result is not None and dialog.launch_confirmed:
+            name, criteria = dialog.result
+            self._start_confirmed_controlled_search(name, criteria, draft_id=dialog.draft_id)
+
+    # --- Barre de progression ---------------------------------------------------------------
+    def _update_progress(self) -> None:
+        info = self.session_manager.progress
+        auto = bool(self.auto_details.get())
+        value: float | None = None
+        label = ""
+        if self._pending_search_id is not None:
+            if info and info[0] == "period":
+                label = f"Recherche découpée par périodes — {info[3]}"
+            else:
+                label = (info[3] if info and info[0] == "search" else "Recherche en cours sur Sidjilcom…")
+            value = 5.0
+        elif self._pending_pages_context is not None:
+            current, total = (info[1], info[2]) if info and info[0] == "pages" else (0, 0)
+            span = 25.0 if auto else 95.0
+            value = 5.0 + (span * current / total if total else 0.0)
+            label = f"Collecte des pages — page {current + 1}" + (f"/{total + 1}" if total else "")
+        elif self._pending_details_context is not None and self._fiche_progress is not None:
+            _search_id, done_before, total = self._fiche_progress
+            current = info[1] if info and info[0] == "fiches" else 0
+            done = min(total, done_before + current)
+            value = 30.0 + 70.0 * done / total if total else 30.0
+            label = f"Lecture des fiches — {done}/{total}"
+        if value is None:
+            if self._progress_finished:
+                self.progress_bar.configure(value=100)
+                self.progress_percent.configure(text="100 %")
+            else:
+                self.progress_bar.configure(value=0)
+                self.progress_percent.configure(text="")
+            return
+        self._progress_finished = False
+        self.progress_bar.configure(value=value)
+        self.progress_percent.configure(text=f"{int(value)} %")
+        self.diagnostic_output.configure(text=label)
 
     def refresh(self) -> None:
         for item in self.table.get_children():
             self.table.delete(item)
         searches = self.manager.list_searches()
         for search in searches:
-            tasks = self.manager.list_tasks(search.id)
-            completed = sum(task.status == Status.COMPLETED for task in tasks)
             criteria = self._format_criteria(search.criteria)
             self.table.insert(
                 "", "end", iid=search.id,
                 text=search.name,
-                values=(STATUS_LABELS[search.status], f"{completed}/{len(tasks)}", search.created_at[:19], criteria),
+                values=(
+                    STATUS_LABELS[search.status], self.manager.get_search_result_count(search.id),
+                    search.created_at[:16].replace("T", " "), criteria,
+                ),
             )
         if self.selected_search_id and self.selected_search_id in self.table.get_children():
             self.table.selection_set(self.selected_search_id)
@@ -463,10 +520,18 @@ class SidjilyApp:
             else:
                 search = self.manager.create_controlled_search(name, mapping)
             self.manager.start_controlled_search(search.id)
+            self.session_manager.clear_progress()
+            self._progress_finished = False
+
+            def on_step(step: Any, search_id: str = search.id) -> None:
+                self.manager.update_controlled_search_step(search_id, step)
+                value = str(getattr(step, "value", step))
+                self.session_manager.report_progress("search", 0, 0, CONTROLLED_STEP_LABELS.get(value, value))
+
             future = self.session_manager.execute_search(
                 criteria,
                 confirmed=True,
-                on_step=lambda step: self.manager.update_controlled_search_step(search.id, step),
+                on_step=on_step,
                 on_pre_submit=lambda diagnostic: self.manager.update_controlled_search_pre_submit_diagnostic(
                     search.id, diagnostic
                 ),
@@ -536,36 +601,34 @@ class SidjilyApp:
 
     def _show_events(self, search_id: str) -> None:
         search = self.manager.get_search(search_id)
-        if self.manager.is_draft(search_id):
-            summary = search.result_summary or {}
-            recap = summary.get("summary", "Récapitulatif à préparer.")
-            self.details.configure(
-                text=(
-                    f"Brouillon · créé le {search.created_at} · état : {search.status.value}\n"
-                    f"{recap}"
-                )
-            )
-            return
-        step = CONTROLLED_STEP_LABELS.get(search.step, search.step)
-        events = self.manager.list_events(search_id, limit=4)
-        recent = "   •   ".join(f"{event['created_at'][11:19]} {event['message']}" for event in events[-3:])
-        self.details.configure(
-            text=(
-                f"Recherche contrôlée · état : {search.status.value} · étape : {step} · créée le {search.created_at}\n"
-                f"{recent or 'Aucun événement enregistré.'}"
-            )
-        )
-
+        results = self.manager.get_search_results(search_id)
+        read = sum(1 for result in results if result.get("detail"))
+        created = f"{search.created_at[8:10]}/{search.created_at[5:7]}/{search.created_at[:4]} {search.created_at[11:16]}"
+        step = CONTROLLED_STEP_LABELS.get(search.step, "")
+        parts = [STATUS_LABELS.get(search.status, str(search.status))]
+        if step and step not in parts:
+            parts.append(step)
+        parts += [f"{len(results)} ligne(s)", f"{read} fiche(s) lue(s)", f"créée le {created}"]
+        if search.last_error:
+            parts.append(search.last_error)
+        self.details.configure(text=" · ".join(parts))
     @staticmethod
     def _format_criteria(criteria: dict[str, Any]) -> str:
-        return " · ".join(f"{key}: {value}" for key, value in criteria.items() if value) or "—"
+        """Résumé lisible : PM/PP, activité, lieu, puis les autres critères non implicites."""
+        mode = criteria.get("mode")
+        parts = ["PP" if mode == "PERSONNE_PHYSIQUE" else "PM" if mode == "PERSONNE_MORALE" else ""]
+        parts += [str(criteria[key]) for key in ("activite", "commune_wilaya") if criteria.get(key)]
+        defaults = {"conformite_rc": "Oui", "etat_commercant": "Actif"}
+        for key, value in criteria.items():
+            if not value or key in ("mode", "activite", "commune_wilaya") or defaults.get(key) == value:
+                continue
+            if isinstance(value, dict):
+                value = " ".join(str(item) for item in value.values() if item)
+            parts.append(f"{FIELD_LABELS.get(key, key)} : {value}")
+        return " · ".join(part for part in parts if part) or "—"
 
     def _connect_sidjilcom(self) -> None:
         self.session_manager.connect()
-        self._refresh_session_status()
-
-    def _verify_sidjilcom(self) -> None:
-        self.session_manager.verify_session()
         self._refresh_session_status()
 
     def _disconnect_sidjilcom(self) -> None:
@@ -573,12 +636,6 @@ class SidjilyApp:
         self._pending_preparation_draft = None
         self.session_manager.disconnect()
         self._refresh_session_status()
-
-    def _go_home(self) -> None:
-        self._request_session_operation(self.session_manager.go_home(), "Retour à l'accueil")
-
-    def _open_dashboard(self) -> None:
-        self._request_session_operation(self.session_manager.open_dashboard(), "Ouverture du tableau de bord")
 
     def _open_enterprise_search(self) -> None:
         if self.session_manager.snapshot.state != SessionState.CONNECTED or not self.session_manager.is_running:
@@ -641,7 +698,7 @@ class SidjilyApp:
             lines.append(f"- {label} : {detail} · {state}")
         self._set_diagnostic_report("\n".join(lines))
         self.catalog_status.configure(text=self._catalog_status_text())
-        self._notify(f"Capture terminée : {len(updated)} champ(s) activé(s). Les nouveaux formulaires les proposent.")
+        self._notify(f"Listes du portail chargées ({len(updated)} champ(s)). Vous pouvez lancer une recherche.")
         self._refresh_session_status()
 
     def _finish_page_collection(self, future: Any) -> None:
@@ -662,6 +719,9 @@ class SidjilyApp:
                 search_id, columns, page.rows, page=offset, links=page.row_links,
             )
             pages_read = offset
+        self.session_manager.clear_progress()
+        if not self.auto_details.get():
+            self._progress_finished = True
         suffix = " Pagination interrompue; les lignes déjà lues sont conservées." if interrupted else ""
         self._notify(f"Recherche terminée; {total} ligne(s) collectée(s) sur {pages_read} page(s).{suffix}")
         self.root.after(200, lambda: self._start_auto_details(search_id))
@@ -699,10 +759,14 @@ class SidjilyApp:
         ]
         done = sum(1 for result in results if result.get("detail"))
         if not missing:
+            self._fiche_progress = None
+            self._progress_finished = True
             if done:
-                self._notify(f"Fiches lues : {done}/{len(results)}. Le CSV contient toutes les informations lues.")
+                self._notify(f"Terminé : {done}/{len(results)} fiche(s) lue(s). « Exporter Excel » pour le fichier.")
             return
         batch = missing[: self.AUTO_DETAILS_BATCH]
+        self.session_manager.clear_progress()
+        self._fiche_progress = (search_id, done, len(results))
         self._pending_details_context = (search_id, None, True)
         self._pending_navigation_action = "read_details"
         self._pending_session_operation = self.session_manager.read_enterprise_details(batch)
@@ -775,15 +839,6 @@ class SidjilyApp:
         self._refresh_session_status()
         return True
 
-    def _diagnose_page(self) -> None:
-        self._request_session_operation(self.session_manager.diagnose_page(), "Diagnostic de la page")
-
-    def _diagnose_search_modes(self) -> None:
-        self._request_session_operation(
-            self.session_manager.diagnose_search_modes(),
-            "Analyse des modes (aucune recherche ne sera soumise)",
-        )
-
     def _diagnose_current_search_results(self) -> None:
         search = self._selected_search(required=False)
         if search is None or search.step != "result_unknown":
@@ -809,35 +864,6 @@ class SidjilyApp:
             "Diagnostic structurel du résultat en lecture seule",
         )
 
-    def _diagnose_real_search_form(self) -> None:
-        if self.session_manager.snapshot.state != SessionState.CONNECTED:
-            messagebox.showinfo(
-                "Session requise",
-                "Connectez-vous dans Chromium SIDJILY puis laissez ouverte la page réelle du formulaire personne morale.",
-                parent=self.root,
-            )
-            return
-        stage_label = self.form_diagnostic_stage.get()
-        stage = FORM_DIAGNOSTIC_STAGES.get(stage_label)
-        if not stage:
-            self.diagnostic_output.configure(text="Choisissez une étape de capture valide.")
-            return
-        self._request_session_operation(
-            self.session_manager.diagnose_real_search_form(stage),
-            f"Diagnostic réel en lecture seule — {stage_label} (aucune recherche ne sera lancée)",
-        )
-
-    def _test_autocomplete(self) -> None:
-        if self.session_manager.snapshot.state != SessionState.CONNECTED:
-            messagebox.showinfo(
-                "Session requise",
-                "Connectez-vous puis ouvrez « Trouver une entreprise » avant le test.",
-                parent=self.root,
-            )
-            return
-        dialog = _AutocompleteTestDialog(self.root, self.session_manager)
-        self.root.wait_window(dialog.window)
-
     def _set_diagnostic_report(self, report: str) -> None:
         self._diagnostic_report = report
         self.diagnostic_text.configure(state="normal")
@@ -847,9 +873,6 @@ class SidjilyApp:
         else:
             self.diagnostic_text.insert("1.0", "Aucun rapport de diagnostic disponible.")
         self.diagnostic_text.configure(state="disabled")
-        state = "normal" if report else "disabled"
-        self.copy_diagnostic_button.configure(state=state)
-        self.save_diagnostic_button.configure(state=state)
         self._refresh_result_buttons()
 
     def _refresh_result_buttons(self) -> None:
@@ -865,34 +888,6 @@ class SidjilyApp:
     def _notify(self, text: str) -> None:
         self.diagnostic_output.configure(text=text)
         self.footer.configure(text=text)
-
-    def _copy_diagnostic(self) -> None:
-        if not self._diagnostic_report:
-            return
-        self.root.clipboard_clear()
-        self.root.clipboard_append(self._diagnostic_report)
-        self.root.update_idletasks()
-        self.diagnostic_output.configure(text="Diagnostic structurel copié dans le presse-papiers.")
-
-    def _save_diagnostic(self) -> None:
-        if not self._diagnostic_report:
-            return
-        destination = filedialog.asksaveasfilename(
-            parent=self.root,
-            title="Enregistrer le diagnostic Sidjilcom",
-            defaultextension=".txt",
-            initialfile="sidjily-diagnostic.txt",
-            filetypes=(("Rapport texte", "*.txt"), ("Tous les fichiers", "*.*")),
-        )
-        if not destination:
-            return
-        try:
-            with open(destination, "w", encoding="utf-8", newline="\n") as report_file:
-                report_file.write(self._diagnostic_report)
-        except OSError as exc:
-            messagebox.showerror("Enregistrement impossible", str(exc), parent=self.root)
-            return
-        self.diagnostic_output.configure(text=f"Diagnostic enregistré : {destination}")
 
     def _export_csv(self) -> None:
         if not self.selected_search_id:
@@ -1157,6 +1152,8 @@ class SidjilyApp:
             self._notify(status_text)
             if rows_stored and not collecting_more:
                 self.root.after(200, lambda: self._start_auto_details(search_id))
+            if not collecting_more and not (rows_stored and self.auto_details.get()):
+                self._progress_finished = True
         self.refresh()
         self._refresh_session_status()
 
@@ -1256,34 +1253,28 @@ class SidjilyApp:
         self.connect_button.configure(
             state="disabled" if busy or snapshot.state == SessionState.CONNECTED else "normal"
         )
-        self.verify_button.configure(state="normal" if running and not busy else "disabled")
         self.disconnect_button.configure(state="normal" if running and not busy else "disabled")
         operation_pending = (
             (self._pending_session_operation is not None and not self._pending_session_operation.done())
             or self._pending_search_id is not None
             or (self._pending_search_operation is not None and not self._pending_search_operation.done())
         )
-        navigation_enabled = (
-            running and not busy and not operation_pending and not self._pending_preparation_requested
-            and snapshot.state == SessionState.CONNECTED
-        )
-        preparation_available = not operation_pending and not busy and not self._pending_preparation_requested
-        self.new_search_button.configure(state="normal" if preparation_available else "disabled")
-        self.enterprise_search_button.configure(state="normal" if preparation_available else "disabled")
-        self.continue_button.configure(state="normal")
-        state = "normal" if navigation_enabled else "disabled"
-        self.home_button.configure(state=state)
-        self.dashboard_button.configure(state=state)
-        self.diagnostics_button.configure(state=state)
-        self.search_modes_button.configure(state=state)
-        self.autocomplete_button.configure(state=state)
-        self.real_form_diagnostic_button.configure(
-            state="normal" if navigation_enabled and snapshot.state == SessionState.CONNECTED else "disabled"
-        )
+        self.launch_button.configure(state="disabled" if operation_pending or busy else "normal")
 
     def _poll_session(self) -> None:
         self._refresh_session_status()
         self._consume_session_operation()
+        self._update_progress()
+        if (
+            not self._auto_capture_started
+            and self.session_manager.snapshot.state == SessionState.CONNECTED
+            and self.session_manager.is_running
+            and (self._pending_session_operation is None or self._pending_session_operation.done())
+            and self._pending_search_id is None
+        ):
+            # Listes du portail (forme juridique, secteur…) relues une fois par lancement, sans bouton.
+            self._auto_capture_started = True
+            self._capture_search_controls()
         if (
             self._pending_preparation_requested
             and self.session_manager.snapshot.state == SessionState.CONNECTED
@@ -1961,283 +1952,3 @@ class _NewSearchDialog:
         self.window.destroy()
 
 
-class _AutocompleteTestDialog:
-    """Outil manuel en trois temps: observer, choisir explicitement, puis arrêter."""
-
-    def __init__(self, parent: tk.Tk, session_manager: SidjilcomSessionManager):
-        self.session_manager = session_manager
-        self.window = tk.Toplevel(parent)
-        self.window.title("Test contrôlé d'une autocomplétion")
-        self.window.transient(parent)
-        self.window.grab_set()
-        self.window.geometry("940x700")
-        self.window.minsize(780, 560)
-        self.window.protocol("WM_DELETE_WINDOW", self._on_close)
-
-        self._field_by_label = {label: key for key, label in AUTOCOMPLETE_FIELD_LABELS.items()}
-        self.field = tk.StringVar(value="")
-        self.query = tk.StringVar()
-        self._future: Any = None
-        self._operation: str | None = None
-        self._token: str | None = None
-        self._suggestions: tuple[Any, ...] = ()
-        self._selection_done = False
-        self._close_after_reset = False
-
-        frame = ttk.Frame(self.window, padding=14)
-        frame.pack(fill="both", expand=True)
-        frame.columnconfigure(1, weight=1)
-        frame.rowconfigure(3, weight=1)
-        ttk.Label(frame, text="Tester une autocomplétion", font=("Segoe UI", 15, "bold")).grid(
-            row=0, column=0, columnspan=2, sticky="w", pady=(0, 8)
-        )
-        ttk.Label(
-            frame,
-            text=(
-                "Restez sur la page de recherche. Le champ ciblé doit être vide. "
-                "Le test tape seulement la valeur choisie et observe le composant. "
-                "Après une sélection, il s'arrête: aucun clic sur Rechercher, aucune collecte."
-            ),
-            wraplength=880,
-            justify="left",
-        ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 12))
-
-        controls = ttk.Frame(frame)
-        controls.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(0, 10))
-        ttk.Label(controls, text="Champ").grid(row=0, column=0, sticky="w", padx=(0, 8))
-        self.field_box = ttk.Combobox(
-            controls,
-            textvariable=self.field,
-            values=tuple(AUTOCOMPLETE_FIELD_LABELS.values()),
-            state="readonly",
-            width=38,
-        )
-        self.field_box.grid(row=0, column=1, sticky="w", padx=(0, 18))
-        ttk.Label(controls, text="Valeur de test").grid(row=0, column=2, sticky="w", padx=(0, 8))
-        self.query_entry = ttk.Entry(controls, textvariable=self.query, width=32)
-        self.query_entry.grid(row=0, column=3, sticky="ew", padx=(0, 10))
-        controls.columnconfigure(3, weight=1)
-        self.test_button = ttk.Button(controls, text="Tester une autocomplétion", command=self._prepare)
-        self.test_button.grid(row=0, column=4, sticky="e")
-
-        result_frame = ttk.LabelFrame(frame, text="Suggestions observées — choisissez-en une pour la sélectionner", padding=8)
-        result_frame.grid(row=3, column=0, columnspan=2, sticky="nsew", pady=(0, 10))
-        result_frame.columnconfigure(0, weight=1)
-        result_frame.rowconfigure(0, weight=1)
-        self.suggestion_list = tk.Listbox(result_frame, height=8, exportselection=False)
-        self.suggestion_list.grid(row=0, column=0, sticky="nsew")
-        self.suggestion_list.bind("<<ListboxSelect>>", lambda _event: self._update_buttons())
-        suggestion_scroll = ttk.Scrollbar(result_frame, orient="vertical", command=self.suggestion_list.yview)
-        suggestion_scroll.grid(row=0, column=1, sticky="ns")
-        self.suggestion_list.configure(yscrollcommand=suggestion_scroll.set)
-
-        details_frame = ttk.LabelFrame(frame, text="Observation structurelle (sans valeur de champ ni secret)", padding=8)
-        details_frame.grid(row=4, column=0, columnspan=2, sticky="nsew", pady=(0, 8))
-        details_frame.columnconfigure(0, weight=1)
-        self.details = tk.Text(details_frame, height=10, wrap="word", state="disabled", font=("Consolas", 9))
-        self.details.pack(fill="both", expand=True)
-        self.status = ttk.Label(frame, text="Choisissez un champ et une valeur de test.", wraplength=880)
-        self.status.grid(row=5, column=0, columnspan=2, sticky="w", pady=(0, 8))
-
-        buttons = ttk.Frame(frame)
-        buttons.grid(row=6, column=0, columnspan=2, sticky="e")
-        self.select_button = ttk.Button(
-            buttons, text="Sélectionner la suggestion choisie", command=self._select
-        )
-        self.select_button.pack(side="right", padx=(8, 0))
-        self.reset_button = ttk.Button(
-            buttons, text="Effacer le champ de test", command=self._reset, state="disabled"
-        )
-        self.reset_button.pack(side="right", padx=(8, 0))
-        ttk.Button(buttons, text="Fermer", command=self._on_close).pack(side="right")
-        self._update_buttons()
-
-    def _prepare(self) -> None:
-        field_id = self._field_by_label.get(self.field.get())
-        query = self.query.get()
-        if field_id is None:
-            self.status.configure(text="Choisissez l'un des trois champs autocomplete connus.")
-            return
-        if not query.strip():
-            self.status.configure(text="Saisissez une valeur de test non vide.")
-            return
-        self._run_operation("prepare", self.session_manager.prepare_autocomplete_test(field_id, query))
-
-    def _select(self) -> None:
-        selected = self.suggestion_list.curselection()
-        if not self._token or not selected:
-            return
-        index = int(selected[0])
-        if index >= len(self._suggestions) or not self._suggestions[index].safe_to_select:
-            self.status.configure(text="Cette suggestion n'est pas sûre à cliquer selon sa structure DOM.")
-            return
-        self._run_operation(
-            "select",
-            self.session_manager.select_autocomplete_suggestion(self._token, index),
-        )
-
-    def _reset(self) -> None:
-        if self._token:
-            self._run_operation("reset", self.session_manager.reset_autocomplete_test(self._token))
-
-    def _run_operation(self, operation: str, future: Any) -> None:
-        self._operation = operation
-        self._future = future
-        self.status.configure(text="Test en cours… aucune recherche n'est soumise.")
-        self._update_buttons()
-        self.window.after(100, self._poll_operation)
-
-    def _poll_operation(self) -> None:
-        if self._future is None or not self._future.done():
-            if self._future is not None:
-                self.window.after(100, self._poll_operation)
-            return
-        operation = self._operation
-        future = self._future
-        self._operation = None
-        self._future = None
-        try:
-            result = future.result()
-        except Exception as exc:
-            self.status.configure(text=str(exc))
-            if self._close_after_reset:
-                self._close_after_reset = False
-                if messagebox.askyesno(
-                    "Fermeture sans réinitialisation",
-                    "Le champ n'a pas pu être effacé. Fermer quand même? Vérifiez le champ dans le navigateur avant toute autre action.",
-                    parent=self.window,
-                ):
-                    self.window.destroy()
-                    return
-            self._update_buttons()
-            return
-
-        if operation == "prepare":
-            self._show_observation(result)
-        elif operation == "select":
-            self._show_selection(result)
-        elif operation == "reset":
-            self._token = None
-            self._suggestions = ()
-            self._selection_done = False
-            self._fill_suggestions(())
-            self.status.configure(text="Champ de test réinitialisé à vide. Aucun bouton de recherche n'a été activé.")
-            if self._close_after_reset:
-                self.window.destroy()
-                return
-        self._update_buttons()
-
-    def _show_observation(self, observation: AutocompleteObservation) -> None:
-        self._token = observation.token
-        self._suggestions = observation.suggestions
-        self._selection_done = False
-        self._fill_suggestions(observation.suggestions)
-        self._set_details(self._format_observation(observation))
-        if observation.status is AutocompleteTestStatus.SUGGESTIONS:
-            self.status.configure(
-                text=f"{len(observation.suggestions)} suggestion(s) observée(s). Sélectionnez-en une, puis le test s'arrêtera."
-            )
-        elif observation.status is AutocompleteTestStatus.NO_SUGGESTIONS:
-            self.status.configure(text="Le conteneur de suggestions est apparu sans option visible.")
-        else:
-            self.status.configure(
-                text="Délai dépassé sans liste visible; valeur inexistante ou suggestion plus lente que le délai. Champ effacé."
-            )
-
-    def _show_selection(self, result: AutocompleteSelectionResult) -> None:
-        self._selection_done = True
-        state = "acceptée" if result.accepted else "non confirmée par le composant"
-        self.status.configure(
-            text=f"STOP — suggestion {state}. Aucune autre action n'est lancée; effacez le champ pour annuler le test."
-        )
-        detail = [
-            f"Suggestion choisie : {result.suggestion_text}",
-            f"Sélection acceptée : {'oui' if result.accepted else 'non'}",
-            f"Valeur du champ égale au texte choisi : {'oui' if result.input_matches_suggestion else 'non'}",
-            f"Liste de suggestions disparue : {'oui' if result.suggestions_disappeared else 'non'}",
-            "Aucun clic sur Rechercher; aucune requête de recherche ni collecte de résultats.",
-        ]
-        if result.nearby_controls_before or result.nearby_controls_after:
-            detail.append("Contrôles voisins avant sélection :")
-            detail.extend(f"  {item}" for item in result.nearby_controls_before)
-            detail.append("Contrôles voisins après sélection :")
-            detail.extend(f"  {item}" for item in result.nearby_controls_after)
-            detail.append("Une différence structurelle peut indiquer une mise à jour dépendante; aucune valeur de ces contrôles n'est lue.")
-        self._set_details("\n".join(detail))
-
-    @staticmethod
-    def _format_observation(observation: AutocompleteObservation) -> str:
-        control = observation.control
-        lines = [
-            f"Mapping : {control.label} · suffixe {control.suffix}",
-            f"Contrôle : <{control.tag_name}> · id={control.element_id or 'absent'} · classes={', '.join(control.class_names) or 'aucune'}",
-            f"ARIA : role={control.role or 'absent'} · autocomplete={control.aria_autocomplete or 'absent'} · haspopup={control.aria_haspopup or 'absent'} · controls={control.aria_controls or 'absent'} · owns={control.aria_owns or 'absent'} · active={control.aria_activedescendant or 'absent'} · expanded={control.aria_expanded or 'absent'}",
-            f"Attribut autocomplete={control.autocomplete_attribute or 'absent'} · frame={control.frame_label} · window.YUI disponible={'oui' if control.yui_global_available else 'non'} (cela ne confirme pas à lui seul l'attachement du composant)",
-            "Saisie de test : frappes clavier séquentielles Playwright; pas d'endpoint direct. Les écouteurs privés du composant ne sont pas introspectés.",
-            f"Conteneur(s) visible(s) : {len(observation.containers)}",
-        ]
-        for index, container in enumerate(observation.containers, 1):
-            lines.append(
-                f"  {index}. <{container.tag_name}> id={container.element_id or 'absent'} "
-                f"classes={','.join(container.class_names) or 'aucune'} role={container.role or 'absent'} "
-                f"aria-expanded={container.aria_expanded or 'absent'} "
-                f"visible={'oui' if container.visible else 'non'} relation={container.relation}"
-            )
-        lines.append(f"Suggestions visibles : {len(observation.suggestions)}")
-        for suggestion in observation.suggestions:
-            lines.append(
-                f"  {suggestion.index + 1}. <{suggestion.tag_name}> role={suggestion.role or 'absent'} "
-                f"classes={','.join(suggestion.class_names) or 'aucune'} "
-                f"aria-selected={suggestion.aria_selected or 'absent'} "
-                f"data-attrs={','.join(suggestion.data_attribute_names) or 'aucun'} "
-                f"sélectionnable={'oui' if suggestion.safe_to_select else 'non'}"
-            )
-        if observation.nearby_controls:
-            lines.append("Contrôles voisins (structure/attributs, jamais leur valeur) :")
-            lines.extend(f"  {item}" for item in observation.nearby_controls)
-        lines.append("Après sélection, le test s'arrête. La fermeture/réinitialisation est une action explicite distincte.")
-        return "\n".join(lines)
-
-    def _fill_suggestions(self, suggestions: tuple[Any, ...]) -> None:
-        self.suggestion_list.delete(0, "end")
-        for suggestion in suggestions:
-            suffix = "" if suggestion.safe_to_select else " [observation seule — non cliquable]"
-            self.suggestion_list.insert("end", f"{suggestion.text}{suffix}")
-
-    def _set_details(self, text: str) -> None:
-        self.details.configure(state="normal")
-        self.details.delete("1.0", "end")
-        self.details.insert("1.0", text)
-        self.details.configure(state="disabled")
-
-    def _update_buttons(self) -> None:
-        busy = self._future is not None
-        selected = self.suggestion_list.curselection()
-        selection_safe = bool(
-            selected
-            and int(selected[0]) < len(self._suggestions)
-            and self._suggestions[int(selected[0])].safe_to_select
-        )
-        self.test_button.configure(state="disabled" if busy or self._token else "normal")
-        self.field_box.configure(state="disabled" if busy or self._token else "readonly")
-        self.query_entry.configure(state="disabled" if busy or self._token else "normal")
-        self.select_button.configure(
-            state="normal" if not busy and self._token and selection_safe and not self._selection_done else "disabled"
-        )
-        self.reset_button.configure(state="normal" if not busy and self._token else "disabled")
-
-    def _on_close(self) -> None:
-        if self._future is not None:
-            self.status.configure(text="Attendez la fin de l'opération en cours; aucun bouton de recherche ne sera activé.")
-            return
-        if self._token:
-            if not messagebox.askyesno(
-                "Réinitialiser le test",
-                "Une valeur temporaire est encore dans le champ. L'effacer avant de fermer ?",
-                parent=self.window,
-            ):
-                return
-            self._close_after_reset = True
-            self._reset()
-            return
-        self.window.destroy()

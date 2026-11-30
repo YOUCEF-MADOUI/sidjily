@@ -38,6 +38,22 @@ class FakeSession:
         future.set_result(details)
         return future
 
+    progress = None
+
+    def capture_search_controls(self):
+        future: Future = Future()
+        future.set_result({})
+        return future
+
+    def set_browser_visible(self, visible: bool) -> None:
+        self.visible = visible
+
+    def report_progress(self, *args) -> None:
+        pass
+
+    def clear_progress(self) -> None:
+        pass
+
     def disconnect(self) -> None:
         self.is_running = False
 
