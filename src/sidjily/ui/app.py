@@ -6,7 +6,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from typing import Any
 
-from sidjily.export import write_csv
+from sidjily.export import write_xlsx
 from sidjily.models import Search, Status
 from sidjily.sidjilcom.autocomplete import (
     AUTOCOMPLETE_FIELD_LABELS,
@@ -214,7 +214,7 @@ class SidjilyApp:
         self.pause_button.pack(side="right")
         ttk.Button(history_toolbar, text="Actualiser", command=self.refresh).pack(side="right", padx=7)
         self.export_csv_button = ttk.Button(
-            history_toolbar, text="Exporter CSV", command=self._export_csv, state="disabled"
+            history_toolbar, text="Exporter Excel", command=self._export_csv, state="disabled"
         )
         self.export_csv_button.pack(side="right")
         self.results_button = ttk.Button(
@@ -904,21 +904,25 @@ class SidjilyApp:
         if not results:
             messagebox.showinfo("Export CSV", "Aucun résultat collecté pour cette recherche.", parent=parent)
             return
+        search = self.manager.get_search(search_id)
+        safe_name = "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in search.name).strip() or "recherche"
         destination = filedialog.asksaveasfilename(
             parent=parent,
-            title="Exporter les résultats en CSV",
-            defaultextension=".csv",
-            initialfile=f"sidjily-{search_id[:8]}.csv",
-            filetypes=(("Fichier CSV", "*.csv"), ("Tous les fichiers", "*.*")),
+            title="Exporter les résultats en Excel",
+            defaultextension=".xlsx",
+            initialfile=f"SIDJILY - {safe_name}.xlsx",
+            filetypes=(("Classeur Excel", "*.xlsx"), ("Tous les fichiers", "*.*")),
         )
         if not destination:
             return
         try:
-            count = write_csv(destination, results)
+            count = write_xlsx(destination, results, sheet_title=search.name)
         except OSError as exc:
-            messagebox.showerror("Export impossible", str(exc), parent=parent)
+            messagebox.showerror("Export impossible", f"{exc}
+
+Le fichier est peut-être ouvert dans Excel.", parent=parent)
             return
-        self._notify(f"CSV exporté ({count} lignes) : {destination}")
+        self._notify(f"Excel exporté ({count} lignes) : {destination}")
 
     def _request_session_operation(self, future: Any, label: str) -> None:
         if self._pending_session_operation is not None and not self._pending_session_operation.done():
@@ -1354,7 +1358,7 @@ class _ResultsWindow:
         )
         self.read_missing_button.pack(side="left", padx=8)
         ttk.Button(
-            buttons, text="Exporter CSV", command=lambda: app._export_search_csv(search_id, self.window)
+            buttons, text="Exporter Excel", command=lambda: app._export_search_csv(search_id, self.window)
         ).pack(side="left")
         ttk.Button(buttons, text="Fermer", command=self.window.destroy).pack(side="right")
         ttk.Label(
