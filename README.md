@@ -13,7 +13,7 @@ avec un raccourci dans le menu Démarrer (et sur le Bureau si coché) et une dé
 conservées à la désinstallation. Pour reconstruire le setup (exe + Chromium + Inno Setup 6) :
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File packaginguild_setup.ps1 -OutputDir "D:\Code\Sidjily Installable"
+powershell -ExecutionPolicy Bypass -File packaging\build_setup.ps1 -OutputDir "D:\Code\Sidjily Installable"
 ```
 
 ## Démarrage rapide (ce PC)
