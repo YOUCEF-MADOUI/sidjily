@@ -4,6 +4,18 @@ Application de bureau en français pour organiser des recherches sur le portail 
 
 La session utilise Playwright/Chromium dans un profil SIDJILY séparé. **L'utilisateur saisit ses identifiants lui-même dans le navigateur visible.** SIDJILY ne lit pas les mots de passe, ne récupère pas le profil Chrome personnel et ne contourne ni authentification, ni CAPTCHA, ni protection anti-bot. Une recherche réelle n'est lancée qu'après récapitulatif et confirmation explicite. Les lignes de résultats sont ensuite collectées (pages suivantes comprises), les fiches entreprise peuvent être lues, et le tout s'exporte en CSV.
 
+## Installation (setup)
+
+`SIDJILY-Setup-<version>.exe` installe SIDJILY sur n'importe quel PC Windows 64 bits, **Chromium inclus**
+(aucun Python ni Playwright nécessaire), sans droits administrateur, dans `%LOCALAPPDATA%\Programs\SIDJILY`,
+avec un raccourci dans le menu Démarrer (et sur le Bureau si coché) et une désinstallation dans
+« Applications installées ». Les recherches et la connexion Sidjilcom (`%LOCALAPPDATA%\SIDJILY`) sont
+conservées à la désinstallation. Pour reconstruire le setup (exe + Chromium + Inno Setup 6) :
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaginguild_setup.ps1 -OutputDir "D:\Code\Sidjily Installable"
+```
+
 ## Démarrage rapide (ce PC)
 
 Double-cliquez sur **SIDJILY** (raccourci à la racine du dossier) ou sur `dist\SIDJILY\SIDJILY.exe`.
